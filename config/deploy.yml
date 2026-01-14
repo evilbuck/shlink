@@ -1,0 +1,146 @@
+# Kamal deployment configuration for Shlink
+# Documentation: https://kamal-deploy.org
+
+# Service name - used as container and image prefix
+service: shlink
+
+# Docker image configuration
+image: your-registry/shlink
+
+# Servers where your app will be deployed
+servers:
+  web:
+    hosts:
+      - YOUR_SERVER_IP_OR_HOSTNAME
+    labels:
+      traefik.http.routers.shlink.rule: Host(`YOUR_DOMAIN`)
+      traefik.http.routers.shlink.entrypoints: websecure
+      traefik.http.routers.shlink.tls: true
+      traefik.http.routers.shlink.tls.certresolver: letsencrypt
+    options:
+      network: "private"
+
+# Registry authentication for pushing/pulling images
+registry:
+  server: YOUR_REGISTRY_SERVER  # e.g., ghcr.io, registry.digitalocean.com
+  username: YOUR_REGISTRY_USERNAME
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+# Build configuration
+builder:
+  dockerfile: Dockerfile
+  context: .
+  args:
+    SHLINK_VERSION: "4.0.0"  # Update to match your version
+    SHLINK_RUNTIME: rr
+
+# Environment variables for the application
+env:
+  clear:
+    # Shlink configuration
+    DEFAULT_DOMAIN: YOUR_DOMAIN
+    IS_HTTPS_ENABLED: "true"
+    SHLINK_RUNTIME: rr
+
+    # Database configuration (uses PostgreSQL accessory defined below)
+    DB_DRIVER: postgres
+    DB_HOST: shlink-postgres
+    DB_PORT: "5432"
+    DB_NAME: shlink
+    DB_USER: shlink
+
+    # Performance tuning
+    WEB_WORKER_NUM: "4"
+    TASK_WORKER_NUM: "2"
+
+    # Logging
+    LOGS_FORMAT: json
+
+  secret:
+    - DB_PASSWORD
+    - GEOLITE_LICENSE_KEY  # Optional - for geolocation features
+    - INITIAL_API_KEY      # Optional - creates initial API key on first boot
+
+# Volume mounts for persistent data
+volumes:
+  - "shlink_data:/etc/shlink/data"
+
+# Traefik as reverse proxy with automatic SSL
+traefik:
+  options:
+    publish:
+      - "443:443"
+      - "80:80"
+    volume:
+      - "/letsencrypt:/letsencrypt"
+    network: "private"
+  args:
+    entrypoints.web.address: ":80"
+    entrypoints.websecure.address: ":443"
+    entrypoints.web.http.redirections.entryPoint.to: websecure
+    entrypoints.web.http.redirections.entryPoint.scheme: https
+    entrypoints.web.http.redirections.entrypoint.permanent: true
+    certificatesresolvers.letsencrypt.acme.email: "YOUR_EMAIL"
+    certificatesresolvers.letsencrypt.acme.storage: "/letsencrypt/acme.json"
+    certificatesresolvers.letsencrypt.acme.httpchallenge: true
+    certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint: web
+
+# PostgreSQL database as accessory
+accessories:
+  postgres:
+    image: postgres:16-alpine
+    host: YOUR_SERVER_IP_OR_HOSTNAME
+    port: "127.0.0.1:5432:5432"  # Bind to localhost for security
+    env:
+      clear:
+        POSTGRES_DB: shlink
+        POSTGRES_USER: shlink
+      secret:
+        - POSTGRES_PASSWORD
+    directories:
+      - data:/var/lib/postgresql/data
+    options:
+      network: "private"
+
+  # Optional: Redis for caching (recommended for production)
+  redis:
+    image: redis:7-alpine
+    host: YOUR_SERVER_IP_OR_HOSTNAME
+    port: "127.0.0.1:6379:6379"
+    directories:
+      - data:/data
+    options:
+      network: "private"
+
+# Health check configuration
+healthcheck:
+  path: /rest/health
+  port: 8080
+  max_attempts: 7
+  interval: 10s
+
+# Asset bridging - not needed for this PHP app
+# asset_path: /path/to/assets
+
+# SSH configuration
+ssh:
+  user: deploy  # Change to your server user
+  # Uncomment and set if using non-standard SSH port or key
+  # port: 22
+  # keys_only: true
+  # keys: ["~/.ssh/id_rsa"]
+
+# Boot configuration
+boot:
+  limit: 10 # Maximum number of containers to boot in parallel
+  wait: 2   # Seconds to wait between container boots
+
+# Aliases for common tasks
+aliases:
+  console: bin/cli
+  shell: /bin/sh
+  logs: bin/cli
+
+# Minimum Kamal version required
+minimum_version: 1.5.0
